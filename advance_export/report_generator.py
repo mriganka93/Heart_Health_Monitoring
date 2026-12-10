@@ -63,7 +63,7 @@ def _make_chart(points, period, output_path):
     times = [point["timestamp"] for point in points]
     systolic = [point["systolic"] for point in points]
     diastolic = [point["diastolic"] for point in points]
-
+    
     # Plot blood pressure curves.
     ax.plot(
         times,
@@ -635,7 +635,7 @@ def _build_pdf(
         TableStyle([
             ("BACKGROUND", (0, 0), (-1, -1), LIGHT),
             ("TEXTCOLOR", (0, 0), (-1, 0), MUTED),
-            ("TEXTCOLOR", (0, 1), (0, 1), NAVY),
+            ("TEXTCOLOR", (0, 1), (0, 1), BLUE),
             ("TEXTCOLOR", (1, 1), (1, 1), RED),
             ("TEXTCOLOR", (2, 1), (2, 1), BLUE),
             ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
@@ -653,6 +653,57 @@ def _build_pdf(
 
     story.append(summary)
     story.append(Spacer(1, 4 * mm))
+    
+    
+    # Summary of all raw measurements.
+    #heart_rate_values = [r["heart_rate"] for r in raw_records]
+    diastolic_values = [r["diastolic"] for r in raw_records]
+    systolic_values = [r["systolic"] for r in raw_records]
+    
+
+    #avg_sys = sum(systolic_values) / len(systolic_values)
+    max_dia = max(enumerate(diastolic_values), key=lambda x: x[1])
+    corres_max_sys = systolic_values[max_dia[0]]
+    max_sys = max(enumerate(systolic_values), key=lambda x: x[1])
+    corres_max_dia = diastolic_values[max_sys[0]]
+    
+
+    summary = Table(
+    [
+        [
+            "HIGHEST SYSTOLIC",
+            "HIGHEST DIASTOLIC",
+        ],
+        [
+            f"{max_sys[1]:.1f} / {corres_max_dia:.1f} mmHg",
+            f"{corres_max_sys:.1f} / {max_dia[1]:.1f} mmHg",
+        ],
+    ],
+    colWidths=[87 * mm, 87 * mm],
+    )
+    summary.setStyle(
+        TableStyle([
+            ("BACKGROUND", (0, 0), (-1, -1), LIGHT),
+            ("TEXTCOLOR", (0, 0), (-1, 0), MUTED),
+            ("TEXTCOLOR", (0, 1), (0, 1), BLUE),
+            ("TEXTCOLOR", (1, 1), (1, 1), RED),
+            ("TEXTCOLOR", (2, 1), (2, 1), BLUE),
+            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
+            ("FONTNAME", (0, 1), (-1, 1), "Helvetica-Bold"),
+            ("FONTSIZE", (0, 0), (-1, 0), 7.5),
+            ("FONTSIZE", (0, 1), (-1, 1), 12),
+            ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("TOPPADDING", (0, 0), (-1, -1), 10),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 10),
+            ("BOX", (0, 0), (-1, -1), 0.5, BORDER),
+            ("INNERGRID", (0, 0), (-1, -1), 0.5, BORDER),
+        ])
+    )
+
+    story.append(summary)
+    story.append(Spacer(1, 4 * mm))
+
 
     if period == "1 Week":
         method_text = (

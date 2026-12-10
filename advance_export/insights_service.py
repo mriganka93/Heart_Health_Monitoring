@@ -69,16 +69,22 @@ def fetch_blood_pressure_records(db_path, period, now=None):
     return records, start, end
 
 
+
 def aggregate_blood_pressure(records, period, start):
     """
-    Keep raw readings for one week; otherwise average fixed,
-    non-overlapping groups measured from the report start date.
+    Keep raw readings for one week.
+
+    For other periods:
+    Stage 1: Calculate daily systolic and diastolic averages.
+    Stage 2: Calculate averages of consecutive daily averages.
+
     Empty groups are omitted.
     """
 
     if period not in GROUP_DAYS:
         raise ValueError(f"Unsupported report period: {period}")
 
+    # 1 Week: Keep individual raw measurements.
     if period == "1 Week":
         return [
             {
@@ -91,29 +97,97 @@ def aggregate_blood_pressure(records, period, start):
         ]
 
     group_days = GROUP_DAYS[period]
-    groups = {}
+
+    # ------------------------------------------------
+    # STAGE 1: Calculate daily averages
+    # ------------------------------------------------
+
+    daily_data = {}
 
     for row in records:
-        elapsed_days = (row["timestamp"].date() - start.date()).days
-        group_index = max(0, elapsed_days // group_days)
-        groups.setdefault(group_index, []).append(row)
+        day = row["timestamp"].date()
+
+        if day not in daily_data:
+            daily_data[day] = {
+                "systolic": [],
+                "diastolic": [],
+                "count": 0,
+            }
+
+        daily_data[day]["systolic"].append(row["systolic"])
+        daily_data[day]["diastolic"].append(row["diastolic"])
+        daily_data[day]["count"] += 1
+
+    daily_averages = {}
+
+    for day, data in daily_data.items():
+
+        daily_averages[day] = {
+            "systolic": (
+                sum(data["systolic"]) / len(data["systolic"])
+                if data["systolic"] else None
+            ),
+            "diastolic": (
+                sum(data["diastolic"]) / len(data["diastolic"])
+                if data["diastolic"] else None
+            ),
+            "count": data["count"],
+        }
+
+    # ------------------------------------------------
+    # STAGE 2: Average consecutive daily averages
+    # ------------------------------------------------
 
     results = []
 
-    for group_index in sorted(groups):
-        group = groups[group_index]
+    total_days = PERIOD_DAYS[period]
 
-        # Plot each group's average at the midpoint of its actual
-        # calendar interval, not at the time of an arbitrary reading.
-        group_start = start + timedelta(days=group_index * group_days)
-        group_end = group_start + timedelta(days=group_days)
-        midpoint = group_start + (group_end - group_start) / 2
+    for group_offset in range(0, total_days, group_days):
+
+        group_start = start + timedelta(days=group_offset)
+
+        group_dates = [
+            group_start.date() + timedelta(days=offset)
+            for offset in range(group_days)
+        ]
+
+        group_data = [
+            daily_averages[day]
+            for day in group_dates
+            if day in daily_averages
+        ]
+
+        if not group_data:
+            continue
+
+        systolic_values = [
+            day["systolic"]
+            for day in group_data
+            if day["systolic"] is not None
+        ]
+
+        diastolic_values = [
+            day["diastolic"]
+            for day in group_data
+            if day["diastolic"] is not None
+        ]
+
+        if not systolic_values or not diastolic_values:
+            continue
+
+        avg_sys = sum(systolic_values) / len(systolic_values)
+        avg_dia = sum(diastolic_values) / len(diastolic_values)
+
+        # Position the point at the group midpoint.
+        group_midpoint = group_start + timedelta(
+            days=group_days / 2
+        )
 
         results.append({
-            "timestamp": midpoint,
-            "systolic": sum(r["systolic"] for r in group) / len(group),
-            "diastolic": sum(r["diastolic"] for r in group) / len(group),
-            "count": len(group),
+            "timestamp": group_midpoint,
+            "systolic": avg_sys,
+            "diastolic": avg_dia,
+            "count": sum(day["count"] for day in group_data),
         })
 
     return results

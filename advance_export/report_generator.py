@@ -170,9 +170,6 @@ def _make_chart(points, period, output_path):
 
     plt.close(fig)
 
-
-
-
 def _make_sleep_bp_chart(db_path, period, start, end, output_path):
     """
     Create a comparison chart with:
@@ -180,16 +177,12 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
     - Red curve: average systolic blood pressure.
     - Blue curve: average diastolic blood pressure.
 
-    All three measurements use the same date groups:
-    1 Week  = 1-day averages
-    2 Weeks = 2-day averages
-    1 Month = 5-day averages
-    2 Months = 10-day averages
-    3 Months = 15-day averages
+    All three measurements use the same date groups.
     """
 
     group_days = GROUP_DAYS[period]
 
+    # Fetch records from the database.
     with sqlite3.connect(db_path) as connection:
         cursor = connection.cursor()
 
@@ -217,10 +210,10 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
 
         rows = cursor.fetchall()
 
-    # Collect all measurements within identical date groups.
-    groups = defaultdict(
+    # Stage 1: Collect measurements by date.
+    daily_data = defaultdict(
         lambda: {
-            "sleep": defaultdict(float),
+            "sleep": [],
             "systolic": [],
             "diastolic": [],
         }
@@ -229,87 +222,110 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
     for timestamp, systolic, diastolic, sleep_duration in rows:
         try:
             measured_at = datetime.strptime(
-                timestamp, "%Y-%m-%d %H:%M:%S"
+                timestamp,
+                "%Y-%m-%d %H:%M:%S",
             )
 
-            elapsed_days = (
-                measured_at.date() - start.date()
-            ).days
+            day = measured_at.date()
 
-            if elapsed_days < 0:
+            if day < start.date() or day > end.date():
                 continue
-
-            group_index = elapsed_days // group_days
-
-            group = groups[group_index]
 
             if systolic is not None:
                 value = float(systolic)
                 if 0 < value < 400:
-                    group["systolic"].append(value)
+                    daily_data[day]["systolic"].append(value)
 
             if diastolic is not None:
                 value = float(diastolic)
                 if 0 < value < 300:
-                    group["diastolic"].append(value)
+                    daily_data[day]["diastolic"].append(value)
 
             if sleep_duration is not None:
                 value = float(sleep_duration)
                 if value > 0:
-                    sleep_date = measured_at.date()
-                    group["sleep"][sleep_date] += value
+                    daily_data[day]["sleep"].append(value)
 
         except (TypeError, ValueError):
-            # Skip invalid timestamps or measurement values.
             continue
 
-    # Calculate averages using the same date groups.
+    # Stage 2: Calculate daily averages.
+    daily_averages = {}
+
+    for day, data in daily_data.items():
+        daily_averages[day] = {
+            "systolic": (
+                sum(data["systolic"]) / len(data["systolic"])
+                if data["systolic"]
+                else None
+            ),
+            "diastolic": (
+                sum(data["diastolic"]) / len(data["diastolic"])
+                if data["diastolic"]
+                else None
+            ),
+            "sleep": (
+                sum(data["sleep"]) / len(data["sleep"])
+                if data["sleep"]
+                else None
+            ),
+        }
+
+    # Stage 3: Calculate averages for each date group.
     labels = []
     sleep_values = []
     systolic_values = []
     diastolic_values = []
 
-    for group_index in sorted(groups):
-        group = groups[group_index]
+    for group_start in range(0, PERIOD_DAYS[period], group_days):
 
-        # Only compare groups containing all three measurements.
-        if not (
-            group["sleep"]
-            and group["systolic"]
-            and group["diastolic"]
+        first_day = start.date() + timedelta(days=group_start)
+
+        group_days_list = [
+            first_day + timedelta(days=offset)
+            for offset in range(group_days)
+        ]
+
+        group_data = [
+            daily_averages.get(day, {})
+            for day in group_days_list
+        ]
+
+        def group_average(key):
+            values = [
+                day[key]
+                for day in group_data
+                if day.get(key) is not None
+            ]
+
+            return sum(values) / len(values) if values else None
+
+        avg_sys = group_average("systolic")
+        avg_dia = group_average("diastolic")
+        avg_sleep = group_average("sleep")
+
+        # Only plot groups containing all three measurements.
+        if (
+            avg_sys is None
+            or avg_dia is None
+            or avg_sleep is None
         ):
             continue
 
-        group_start = start + timedelta(
-            days=group_index * group_days
-        )
+        labels.append(first_day.strftime("%d %b"))
 
-        labels.append(group_start.strftime("%d %b"))
+        systolic_values.append(avg_sys)
+        diastolic_values.append(avg_dia)
+        sleep_values.append(avg_sleep)
 
-        '''sleep_values.append(
-            sum(group["sleep"]) / len(group["sleep"])
-        )'''
-        daily_sleep_totals = list(group["sleep"].values())
-        sleep_values.append(sum(daily_sleep_totals) / len(daily_sleep_totals)
-        )
-
-        systolic_values.append(
-            sum(group["systolic"]) / len(group["systolic"])
-        )
-
-        diastolic_values.append(
-            sum(group["diastolic"]) / len(group["diastolic"])
-        )
-
+    # Stop if there are no matching groups.
     if not labels:
         raise ValueError(
             "No matching sleep and blood-pressure measurements "
-            "were found in the same date groups. Please check "
-            "that sleep_duration and blood-pressure records "
-            "are available for the selected period."
+            "were found for the selected period."
         )
 
-    # Create the chart.
+    # Stage 4: Create the chart.
     fig, ax1 = plt.subplots(figsize=(10.5, 4.8))
 
     fig.patch.set_facecolor("#FFFFFF")
@@ -317,7 +333,7 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
 
     x = list(range(len(labels)))
 
-    # LEFT AXIS: sleep duration bars.
+    # LEFT AXIS: Sleep duration bars.
     ax1.bar(
         x,
         sleep_values,
@@ -343,13 +359,14 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
     )
 
     ax1.set_xticks(x)
+
     ax1.set_xticklabels(
         labels,
         rotation=30,
         ha="right",
     )
 
-    # RIGHT AXIS: blood-pressure curves.
+    # RIGHT AXIS: Blood-pressure curves.
     ax2 = ax1.twinx()
 
     ax2.plot(

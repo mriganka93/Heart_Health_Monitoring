@@ -220,7 +220,7 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
     # Collect all measurements within identical date groups.
     groups = defaultdict(
         lambda: {
-            "sleep": [],
+            "sleep": defaultdict(float),
             "systolic": [],
             "diastolic": [],
         }
@@ -255,10 +255,9 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
 
             if sleep_duration is not None:
                 value = float(sleep_duration)
-
-                # Assumes sleep_duration is stored in hours.
-                if 0 <= value <= 24:
-                    group["sleep"].append(value)
+                if value > 0:
+                    sleep_date = measured_at.date()
+                    group["sleep"][sleep_date] += value
 
         except (TypeError, ValueError):
             # Skip invalid timestamps or measurement values.
@@ -287,8 +286,11 @@ def _make_sleep_bp_chart(db_path, period, start, end, output_path):
 
         labels.append(group_start.strftime("%d %b"))
 
-        sleep_values.append(
+        '''sleep_values.append(
             sum(group["sleep"]) / len(group["sleep"])
+        )'''
+        daily_sleep_totals = list(group["sleep"].values())
+        sleep_values.append(sum(daily_sleep_totals) / len(daily_sleep_totals)
         )
 
         systolic_values.append(

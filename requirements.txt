@@ -1,4 +1,8 @@
-customtkinter
-openpyxl
-reportlab
-matplotlib
+customtkinter==6.0.0
+openpyxl==3.1.5
+reportlab==5.0.1
+matplotlib==3.11.2
+pillow==12.3.0
+python-dateutil==2.9.0.post0
+numpy==2.5.4
+fonttools==4.66.1
